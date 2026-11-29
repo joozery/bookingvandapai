@@ -199,23 +199,6 @@ export default function LandingPage({ onLoginClick, trips = [], isLoggedIn = fal
               </a>
             </div>
 
-            {/* Right Column: Member Motto Cards on Hero Banner */}
-            <div className="pt-4 lg:pt-0">
-              <TeamCardsSection cards={(settings as any).team_cards} />
-            </div>
-
-
-
-
-
-
-
-
-
-
-
-
-
           </div>
 
         </div>
@@ -452,7 +435,14 @@ export default function LandingPage({ onLoginClick, trips = [], isLoggedIn = fal
 
         </div>
       </section>
-      {completed && <div className="mobile-performance-section"><TripCalendar trips={publicTrips} /></div>}
+      {completed && <>
+        <div className="mobile-performance-section py-5 sm:py-7">
+          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+            <TeamCardsSection cards={(settings as any).team_cards} />
+          </div>
+        </div>
+        <div className="mobile-performance-section"><TripCalendar trips={publicTrips} /></div>
+      </>}
       </React.Fragment>
         );
       })}
