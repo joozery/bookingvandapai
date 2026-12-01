@@ -79,6 +79,10 @@ export default function LandingPage({ onLoginClick, trips = [], isLoggedIn = fal
         const nights = t.durationDays - 1;
         const durationText = parts.length > 1 ? parts[0] : (nights > 0 ? `${t.durationDays} วัน ${nights} คืน` : 'ไปเช้าเย็นกลับ (1 วัน)');
         const period = parts.length > 1 ? parts[1] : parts[0];
+        const salePrice = Number(t.flashSalePrice);
+        const regularPrice = Number(t.cost || 0);
+        const departureAt = Date.parse(`${t.departureDate}T${t.departureTime || '00:00'}:00+07:00`);
+        const flashSaleActive = Boolean(t.flashSaleActive) || (salePrice > 0 && salePrice < regularPrice && Number.isFinite(departureAt) && Date.now() >= departureAt - 7 * 24 * 60 * 60 * 1000 && Date.now() < departureAt);
         return {
           id: t.id,
           completed: t.status === 'completed',
@@ -100,7 +104,9 @@ export default function LandingPage({ onLoginClick, trips = [], isLoggedIn = fal
           departureDay: parseCalendarDay(t.departureDate || '') ?? Number.MAX_SAFE_INTEGER,
           pickupPoint: t.pickupPoint || 'ยังไม่ระบุ',
           departureTime: t.departureTime || '',
-          price: Number(t.cost || 0).toLocaleString('th-TH'),
+          price: (flashSaleActive ? salePrice : regularPrice).toLocaleString('th-TH'),
+          regularPrice: regularPrice.toLocaleString('th-TH'),
+          flashSaleActive,
           availableSeats: Number(t.availableSeats ?? 0),
           seatsText: Number(t.availableSeats ?? 0) > 0 ? `ว่าง ${t.availableSeats} ที่` : 'เต็ม',
           img: t.image || "/logo/scenic_van_trip.webp",
@@ -331,6 +337,13 @@ export default function LandingPage({ onLoginClick, trips = [], isLoggedIn = fal
                         </span>
                       )}
                     </div>
+                    {!completed && dest.flashSaleActive && (
+                      <div className="absolute right-3 top-3 z-10">
+                        <span className="inline-flex items-center rounded-full bg-[#EF4444] px-3 py-1 text-[10px] font-black text-white shadow-lg shadow-red-900/25 ring-1 ring-[#FECACA]">
+                          Flash Sale
+                        </span>
+                      </div>
+                    )}
                     {completed ? (
                       <div className="absolute right-3 top-3 z-10">
                         <TripRatingSummary key={dest.id} tripId={dest.id} />
@@ -394,6 +407,7 @@ export default function LandingPage({ onLoginClick, trips = [], isLoggedIn = fal
                     ) : (
                       <div className="flex items-center justify-between gap-3 rounded-2xl bg-purple-50 p-2 pl-3.5">
                         <p className="text-lg font-black leading-none text-purple-700">
+                          {dest.flashSaleActive && <><span className="mr-1 rounded-full bg-amber-400 px-1.5 py-0.5 align-middle text-[9px] font-black text-white">Flash Sale</span><span className="mr-1 text-xs font-bold text-slate-400 line-through">฿{dest.regularPrice}</span></>}
                           ฿{dest.price}
                           <span className="ml-1 text-[10px] font-semibold text-slate-500">/ ท่าน</span>
                         </p>

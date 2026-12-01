@@ -68,7 +68,19 @@ export async function GET(request: Request) {
     if (lineUserId) profilesQuery = profilesQuery.eq('lineUserId', lineUserId);
     const [{ data: bookings, error, count }, { data: profiles }] = await Promise.all([query, profilesQuery]);
     if (error) throw error;
+    // In the admin's unfiltered list, show confirmed bookings first, cancelled
+    // bookings in the middle, and bookings still awaiting approval last.
+    const prioritizeStatus = !lineUserId && (!status || status === 'all');
+    const statusRank = (booking: any) => {
+      if (booking.status === 'approved') return 0;
+      if (booking.status === 'rejected' || booking.status === 'cancel_pending') return 1;
+      return 2;
+    };
     const sortedBookings = [...(bookings || [])].sort((a: any, b: any) => {
+      if (prioritizeStatus) {
+        const rankDiff = statusRank(a) - statusRank(b);
+        if (rankDiff !== 0) return rankDiff;
+      }
       const getTime = (booking: any) => {
         const value = booking.createdAt ?? booking.created_at ?? booking.updatedAt ?? booking.updated_at;
         const parsed = typeof value === 'number' ? value : Date.parse(String(value || ''));

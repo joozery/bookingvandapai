@@ -197,9 +197,8 @@ export function filterPayments(rows: AdminPaymentRow[], filter: PaymentFilter): 
 /**
  * Changes the amount a customer owes on one order (e.g. a discount or extra
  * charge). The balance is recalculated from the verified paid amount. Only
- * orders that have already received a verified payment can be changed, and
- * never while a slip is being verified. An unpaid balance QR is withdrawn so
- * the customer is asked for the new amount.
+ * active orders can be changed, and never while a slip is being verified. An
+ * unpaid balance QR is withdrawn so the customer is asked for the new amount.
  */
 export async function adjustOrderTotal(orderId: string, totalBaht: unknown, note: unknown, by: string) {
   const totalSatang = toSatang(totalBaht);
@@ -213,12 +212,12 @@ export async function adjustOrderTotal(orderId: string, totalBaht: unknown, note
   const now = Date.now();
   const updated = await orders.findOneAndUpdate(
     {
-      id: orderId, totalSatang: order.totalSatang, paidSatang: order.paidSatang, status: { $in: ['deposit_paid', 'paid'] },
+      id: orderId, totalSatang: order.totalSatang, paidSatang: order.paidSatang, status: { $in: ['pending', 'deposit_paid', 'paid'] },
       $or: [{ verifyUntil: { $exists: false } }, { verifyUntil: { $lt: now } }],
     },
     {
       $set: { totalSatang, status: totalSatang === order.paidSatang ? 'paid' : order.paidSatang > 0 ? 'deposit_paid' : 'pending', amountSatang: 0 },
-      $unset: { qrCode: '', verificationReceivers: '' },
+      $unset: { qrCode: '', verificationReceivers: '', verifyToken: '', verifyUntil: '', lastVerification: '' },
       $push: { adjustments: { fromSatang: order.totalSatang, toSatang: totalSatang, note: reason, by, at: now } },
     },
     { returnDocument: 'after', projection: { _id: 0 } },

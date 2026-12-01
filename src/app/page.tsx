@@ -1755,7 +1755,7 @@ function CustomerPageContent() {
                             </div>
                           </div>
                           <div className="flex items-center gap-1">
-                            <span className="text-yellow-300 text-xs font-black">{trip.flashSaleActive && <span className="mr-1 text-[10px] text-white/50 line-through">฿{trip.cost?.toLocaleString('th-TH')}</span>}฿{(trip.displayCost ?? trip.cost)?.toLocaleString('th-TH') || '0'}</span>
+                            <span className="text-yellow-300 text-xs font-black">{trip.flashSaleActive && <><span className="mr-1 rounded-full bg-amber-400/90 px-1.5 py-0.5 text-[9px] font-black text-white">Flash Sale</span><span className="mr-1 text-[10px] text-white/50 line-through">฿{trip.cost?.toLocaleString('th-TH')}</span></>}฿{(trip.displayCost ?? trip.cost)?.toLocaleString('th-TH') || '0'}</span>
                             <span className="text-white/50 text-[9px]">/ ท่าน</span>
                           </div>
                         </div>

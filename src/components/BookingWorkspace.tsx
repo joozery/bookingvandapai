@@ -290,6 +290,10 @@ export default function BookingWorkspace(props: Record<string, any>) {
                   const parts = (trip.tripPeriod || '').split('||');
                   const hasCustomDuration = parts.length > 1;
                   const period = hasCustomDuration ? parts[1] : parts[0];
+                  const salePrice = Number(trip.flashSalePrice);
+                  const regularPrice = Number(trip.cost);
+                  const departureAt = Date.parse(`${trip.departureDate}T${trip.departureTime || '00:00'}:00+07:00`);
+                  const flashSaleVisible = Boolean(trip.flashSaleActive) || (salePrice > 0 && salePrice < regularPrice && Number.isFinite(departureAt) && Date.now() >= departureAt - 7 * 24 * 60 * 60 * 1000 && Date.now() < departureAt);
                   const durationText = hasCustomDuration ? parts[0] : (nights > 0 ? `${trip.durationDays} วัน ${nights} คืน` : `ไปเช้าเย็นกลับ (1 วัน)`);
 
                   return (
@@ -345,7 +349,7 @@ export default function BookingWorkspace(props: Record<string, any>) {
                             </div>
                           </div>
                           <div className="flex items-center gap-1">
-                            <span className="text-yellow-300 text-xs font-black">{trip.flashSaleActive && <span className="mr-1 text-[10px] text-white/50 line-through">฿{trip.cost?.toLocaleString('th-TH')}</span>}฿{(trip.displayCost ?? trip.cost)?.toLocaleString('th-TH') || '0'}</span>
+                            <span className="text-yellow-300 text-xs font-black">{flashSaleVisible && <><span className="mr-1 rounded-full bg-amber-400/90 px-1.5 py-0.5 text-[9px] font-black text-white">Flash Sale</span><span className="mr-1 text-[10px] text-white/50 line-through">฿{trip.cost?.toLocaleString('th-TH')}</span></>}฿{(flashSaleVisible ? salePrice : (trip.displayCost ?? trip.cost))?.toLocaleString('th-TH') || '0'}</span>
                             <span className="text-white/50 text-[9px]">/ ท่าน</span>
                           </div>
                         </div>

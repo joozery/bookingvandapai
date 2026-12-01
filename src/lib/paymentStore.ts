@@ -73,7 +73,19 @@ async function capacityFor(tripId: string) {
   const db = await paymentDb();
   const collection = db.collection<Capacity>('paymentCapacity');
   const existing = await collection.findOne({ _id: tripId });
-  if (existing) return existing;
+  if (existing) {
+    const now = Date.now();
+    const holds = existing.holds.filter(hold => !hold.order.bookingId && !hold.order.autoCancelledAt && (hold.paid || hold.expiresAt > now));
+    if (holds.length !== existing.holds.length) {
+      const cleaned = await collection.findOneAndUpdate(
+        { _id: tripId, revision: existing.revision },
+        { $set: { holds }, $inc: { revision: 1 } },
+        { returnDocument: 'after' },
+      );
+      if (cleaned) return cleaned;
+    }
+    return { ...existing, holds };
+  }
   // Bootstrap older orders once, without changing their public order IDs.
   const orders = await db.collection<PaymentOrder>('paymentOrders').find({ tripId, autoCancelledAt: { $exists: false }, bookingId: { $exists: false }, $or: [{ status: { $in: ['deposit_paid', 'paid'] } }, { status: 'pending', expiresAt: { $gt: Date.now() } }] }).toArray();
   const holds = orders.map(order => ({ orderId: order.id, userId: order.userId, expiresAt: order.expiresAt, paid: order.paidSatang > 0, order }));
@@ -132,7 +144,7 @@ export async function createPaymentOrder(userId: string, tripId: string, plan: '
       }
     }
     if (await db.collection('bookings').findOne({ lineUserId: userId, tripId, status: { $in: ['approved', 'pending', 'cancel_pending'] } })) throw new Error('คุณมีการจองทริปนี้แล้ว กรุณาดูตั๋วของฉัน');
-    const quote = paymentQuote({ cost: trip.cost, depositAmount: trip.depositAmount, departureDate: trip.departureDate, departureTime: trip.departureTime }, plan, now);
+    const quote = paymentQuote({ cost: trip.cost, depositAmount: trip.depositAmount, flashSalePrice: trip.flashSalePrice, departureDate: trip.departureDate, departureTime: trip.departureTime }, plan, now);
     const creditSatang = Number.isInteger(requestedCreditSatang) ? Math.max(0, Math.min(requestedCreditSatang, quote.totalSatang)) : 0;
     // Read this revision BEFORE van availability. A booking releases its hold
     // only AFTER claiming the physical seat, invalidating a stale capacity CAS.

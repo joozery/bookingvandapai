@@ -310,6 +310,13 @@ function TripLedger({ data, tripId, tripStatus, onTripChange, onTripStatusChange
   const trip = data.trips.find(t => t.tripId === tripId);
   const entries = data.entries.filter(e => e.tripId === tripId);
   if (!trip) return <p className="py-12 text-center text-sm text-slate-400">ยังไม่มีทริป</p>;
+  const retainedCancelledIncome = trip.paymentDetails.filter(payment => payment.bookingStatus === 'rejected').reduce((sum, payment) => sum + payment.paidSatang, 0);
+  const normalCustomerIncome = Math.max(0, trip.paymentIncomeSatang - retainedCancelledIncome);
+  const incomeBreakdown = ([
+    ['ชำระแล้วจากลูกทริปปกติ', normalCustomerIncome],
+    ['เงินจากรายการยกเลิก/ไม่อนุมัติ', retainedCancelledIncome],
+    ['รายรับอื่น', trip.otherIncomeSatang],
+  ] as [string, number][]).filter(([, value]) => value > 0);
   return (
     <div className="space-y-4">
       <div className="hidden">
@@ -337,7 +344,7 @@ function TripLedger({ data, tripId, tripStatus, onTripChange, onTripStatusChange
       </div>
       {trip.reviewOrders > 0 && <p className="flex items-center gap-2 rounded-xl bg-rose-50 p-3 text-xs font-bold text-rose-700"><AlertTriangle className="h-4 w-4" /> มี {trip.reviewOrders} รายการชำระที่รอแอดมินตรวจสอบ (ดูในเมนูการชำระเงิน)</p>}
       <div className="grid gap-4 lg:grid-cols-2">
-        <Breakdown title="รายรับตามหมวด" tone="text-emerald-600" rows={Object.entries(trip.incomeByCategory).map(([id, v]) => [categoryLabel(data, id), v])} />
+        <Breakdown title="รายรับ (แจกแจงที่มา)" tone="text-emerald-600" rows={incomeBreakdown} />
         <Breakdown title="รายจ่ายตามหมวด" tone="text-rose-600" rows={Object.entries(trip.expenseByCategory).map(([id, v]) => [categoryLabel(data, id), v])} />
       </div>
       <div className="overflow-hidden rounded-3xl border border-slate-200/70 bg-white shadow-sm">

@@ -20,7 +20,7 @@ export type PartnerTripOverride = { tripId: string; partnerId: string; percent: 
 
 type TripRow = { id: string; name: string; departureDate?: string; durationDays?: number; status?: string; cost?: number; completedAt?: number | null };
 type OrderRow = { id: string; tripId: string; bookingId?: string; userName?: string; createdAt?: number; totalSatang: number; paidSatang: number; amountSatang?: number; creditUsedSatang?: number; status: string; reviewRequired?: boolean; autoCancelledAt?: number; autoCancelReason?: string };
-type BookingRow = { id?: string; tripId: string; status: string; fullName?: string; seatLabel?: string; vanId?: string; lineUserId?: string | null; adminPartnerId?: string | null };
+type BookingRow = { id?: string; tripId: string; status: string; fullName?: string; seatLabel?: string; vanId?: string; seatId?: string; lineUserId?: string | null; adminPartnerId?: string | null; paymentOrderId?: string; paymentTotalSatang?: number; paymentExempt?: boolean; seatType?: string };
 type PaymentLineRow = { orderId: string; amountSatang: number; paidAt: number; source: 'slip' | 'manual' };
 
 export const PAYMENT_INCOME_CATEGORY = { id: 'customer-payments', name: 'ค่าทริปจากลูกทริป (ระบบชำระเงิน)' };
@@ -46,7 +46,7 @@ export type TripAccount = {
   partnerShares: PartnerTripShare[];
   paymentDetails: TripPaymentDetail[];
 };
-export type TripPaymentDetail = { id: string; userName: string; fullName: string; vanNumber?: number | null; seatLabel: string; bookingId?: string; paidSatang: number; totalSatang: number; status: string; label: string; date: string; autoCancelledAt?: number; autoCancelReason?: string };
+export type TripPaymentDetail = { id: string; userName: string; fullName: string; vanNumber?: number | null; seatLabel: string; bookingId?: string; bookingStatus?: string; paidSatang: number; totalSatang: number; status: string; label: string; date: string; autoCancelledAt?: number; autoCancelReason?: string };
 export type PartnerTripShare = { partnerId: string; attending: boolean; percent: number; amountSatang: number; paidSatang: number; remainingSatang: number };
 export type PartnerAccount = Partner & {
   advancedSatang: number; reimbursedSatang: number; owedSatang: number; compensationSatang: number; profitShareSatang: number;
@@ -65,7 +65,54 @@ export type AccountingSummary = {
 /** Money actually received for an order (all verified slips, incl. ones awaiting review). */
 const received = (order: OrderRow) => Math.max(0, order.paidSatang || 0);
 /** Still owed on an order that has started paying (abandoned checkouts are not debts). */
-const outstanding = (order: OrderRow) => !order.autoCancelledAt && (order.status === 'deposit_paid' || (order.status === 'paid' && order.totalSatang > order.paidSatang)) ? Math.max(0, order.totalSatang - order.paidSatang) : 0;
+const outstanding = (order: OrderRow) => !order.autoCancelledAt && (
+  order.status === 'deposit_paid'
+  || (order.status === 'paid' && order.totalSatang > order.paidSatang)
+  || (order.status === 'pending' && !!order.bookingId)
+) ? Math.max(0, order.totalSatang - order.paidSatang) : 0;
+
+/**
+ * Keep accounting aligned with the booking-payment view. Older bookings can
+ * have no payment order yet, while newer repair orders can still be pending.
+ * Both are real customer balances when the booking is still active.
+ */
+function addBookingLedgerOrders(trips: TripRow[], orders: OrderRow[], bookings: BookingRow[]) {
+  const tripCost = new Map(trips.map(trip => [trip.id, trip.cost]));
+  const byId = new Map(orders.map(order => [order.id, order]));
+  const byBooking = new Map<string, OrderRow>();
+  for (const order of orders) if (order.bookingId) byBooking.set(order.bookingId, order);
+
+  const linked = bookings.map(booking => {
+    const existing = (booking.paymentOrderId ? byId.get(booking.paymentOrderId) : undefined)
+      || (booking.id ? byBooking.get(booking.id) : undefined);
+    if (existing && booking.id && !existing.bookingId) {
+      const linkedOrder = { ...existing, bookingId: booking.id };
+      byId.set(existing.id, linkedOrder);
+      byBooking.set(booking.id, linkedOrder);
+      return linkedOrder;
+    }
+    return existing;
+  });
+
+  const extra = bookings
+    .filter(booking => booking.id && ['approved', 'pending', 'cancel_pending'].includes(booking.status))
+    .filter(booking => !booking.paymentExempt && !['staff', 'driver'].includes(booking.seatType || ''))
+    .filter(booking => !linked.some(order => order?.bookingId === booking.id))
+    .map(booking => {
+      const configuredTotal = Number(booking.paymentTotalSatang);
+      const tripTotal = Number(tripCost.get(booking.tripId));
+      const totalSatang = Number.isFinite(configuredTotal) && configuredTotal > 0
+        ? configuredTotal
+        : Number.isFinite(tripTotal) && tripTotal > 0 ? toSatang(tripTotal) : 0;
+      return {
+        id: `booking-ledger-${booking.id}`, tripId: booking.tripId, bookingId: booking.id,
+        totalSatang, paidSatang: 0, status: 'pending',
+      } satisfies OrderRow;
+    })
+    .filter(order => order.totalSatang > 0);
+
+  return [...byId.values(), ...extra];
+}
 
 /** Reconcile manual payments with the payment-order snapshot for legacy bookings. */
 async function reconcileLegacyPayments(db: Awaited<ReturnType<typeof getMongoDb>>, orders: OrderRow[]) {
@@ -82,7 +129,7 @@ async function reconcileLegacyPayments(db: Awaited<ReturnType<typeof getMongoDb>
   });
 }
 
-export function summarizeAccounts(input: { trips: TripRow[]; orders: OrderRow[]; bookings: BookingRow[]; entries: AccountEntry[]; partners: Partner[]; partnerTransactions: PartnerTransaction[]; partnerTripOverrides?: PartnerTripOverride[]; paymentLines?: Map<string, PaymentLineRow[]>; bookingDetails?: Map<string, { fullName?: string; seatLabel?: string; vanNumber?: number | null }> }): AccountingSummary {
+export function summarizeAccounts(input: { trips: TripRow[]; orders: OrderRow[]; bookings: BookingRow[]; entries: AccountEntry[]; partners: Partner[]; partnerTransactions: PartnerTransaction[]; partnerTripOverrides?: PartnerTripOverride[]; paymentLines?: Map<string, PaymentLineRow[]>; bookingDetails?: Map<string, { fullName?: string; seatLabel?: string; vanNumber?: number | null; bookingStatus?: string }> }): AccountingSummary {
   const tripMap = new Map<string, TripAccount>();
   const blank = (trip: TripRow): TripAccount => ({
     tripId: trip.id, name: trip.name, departureDate: trip.departureDate || '', status: trip.status || 'active', passengers: 0,
@@ -116,7 +163,7 @@ export function summarizeAccounts(input: { trips: TripRow[]; orders: OrderRow[];
         if (!amount) continue;
         cumulative += amount;
         const booking = order.bookingId ? input.bookingDetails?.get(order.bookingId) : undefined;
-        trip.paymentDetails.push({ id: `${order.id}:${line.source}:${line.paidAt}:${cumulative}`, userName: order.userName || 'ไม่ระบุชื่อ', fullName: booking?.fullName || '-', vanNumber: booking?.vanNumber, seatLabel: booking?.seatLabel || '-', bookingId: order.bookingId, paidSatang: amount, totalSatang: order.totalSatang, status: order.autoCancelledAt ? 'cancelled-retained' : order.status, label: cumulative >= order.totalSatang ? (cumulative === amount ? 'ชำระครบ' : 'ชำระส่วนที่เหลือ') : cumulative === amount ? 'มัดจำ' : 'ชำระเพิ่มเติม', date: line.paidAt ? new Date(line.paidAt).toISOString().slice(0, 10) : '', autoCancelledAt: order.autoCancelledAt, autoCancelReason: order.autoCancelReason });
+        trip.paymentDetails.push({ id: `${order.id}:${line.source}:${line.paidAt}:${cumulative}`, userName: order.userName || 'ไม่ระบุชื่อ', fullName: booking?.fullName || '-', vanNumber: booking?.vanNumber, seatLabel: booking?.seatLabel || '-', bookingId: order.bookingId, bookingStatus: booking?.bookingStatus, paidSatang: amount, totalSatang: order.totalSatang, status: order.autoCancelledAt ? 'cancelled-retained' : order.status, label: cumulative >= order.totalSatang ? (cumulative === amount ? 'ชำระครบ' : 'ชำระส่วนที่เหลือ') : cumulative === amount ? 'มัดจำ' : 'ชำระเพิ่มเติม', date: line.paidAt ? new Date(line.paidAt).toISOString().slice(0, 10) : '', autoCancelledAt: order.autoCancelledAt, autoCancelReason: order.autoCancelReason });
       }
     }
     trip.creditPaymentSatang += Math.min(received(order), Math.max(0, order.creditUsedSatang || 0));
@@ -369,26 +416,32 @@ export async function loadAccounting() {
     listCategories(),
     db.collection<TripRow>('trips').find({}, { projection: { _id: 0, id: 1, name: 1, departureDate: 1, durationDays: 1, status: 1, cost: 1 } }).toArray(),
     db.collection<OrderRow>('paymentOrders').find({}, { projection: { _id: 0, id: 1, bookingId: 1, userName: 1, createdAt: 1, tripId: 1, totalSatang: 1, paidSatang: 1, creditUsedSatang: 1, status: 1, reviewRequired: 1, autoCancelledAt: 1, autoCancelReason: 1 } }).toArray(),
-    db.collection<BookingRow>('bookings').find({}, { projection: { _id: 0, id: 1, tripId: 1, status: 1, fullName: 1, seatLabel: 1, vanId: 1, lineUserId: 1, adminPartnerId: 1 } }).toArray(),
+    db.collection<BookingRow>('bookings').find({}, { projection: { _id: 0, id: 1, tripId: 1, status: 1, fullName: 1, seatLabel: 1, vanId: 1, seatId: 1, lineUserId: 1, adminPartnerId: 1, paymentOrderId: 1, paymentTotalSatang: 1, paymentExempt: 1 } }).toArray(),
     db.collection<AccountEntry>('accountEntries').find({}, { projection: { _id: 0 } }).sort({ date: -1, createdAt: -1 }).toArray(),
     db.collection<Partner>('partners').find({}, { projection: { _id: 0 } }).sort({ createdAt: 1 }).toArray(),
     db.collection<PartnerTransaction>('partnerTransactions').find({}, { projection: { _id: 0 } }).sort({ date: -1, createdAt: -1 }).toArray(),
   ]);
-  const orderIds = orders.map(order => order.id);
-  const bookingIds = orders.map(order => order.bookingId).filter((id): id is string => !!id);
-  const vanIds = [...new Set(bookings.map(booking => booking.vanId).filter((id): id is string => !!id))];
+  const vansForBookings = [...new Set(bookings.map(booking => booking.vanId).filter((id): id is string => !!id))].length
+    ? await db.collection<{ id: string; vanNumber?: number; seats?: { id?: string; type?: string }[] }>('vans').find({ id: { $in: [...new Set(bookings.map(booking => booking.vanId).filter((id): id is string => !!id))] } }, { projection: { _id: 0, id: 1, vanNumber: 1, seats: 1 } }).toArray()
+    : [];
+  const seatTypeById = new Map(vansForBookings.flatMap(van => (van.seats || []).map(seat => [`${van.id}:${seat.id}`, seat.type || ''] as const)));
+  const enrichedBookings = bookings.map(booking => ({ ...booking, seatType: seatTypeById.get(`${booking.vanId}:${booking.seatId}`) || '' }));
+  const normalizedOrders = addBookingLedgerOrders(trips, orders, enrichedBookings);
+  const orderIds = normalizedOrders.map(order => order.id);
+  const bookingIds = normalizedOrders.map(order => order.bookingId).filter((id): id is string => !!id);
+  const vanIds = [...new Set(enrichedBookings.map(booking => booking.vanId).filter((id): id is string => !!id))];
   const [receipts, manualPayments] = await Promise.all([
     db.collection<PaymentLineRow>('paymentReceipts').find({ orderId: { $in: orderIds }, paidAt: { $exists: true } }, { projection: { _id: 0, orderId: 1, amountSatang: 1, paidAt: 1 } }).toArray(),
     bookingIds.length ? db.collection<{ bookingId: string; amountSatang: number; paidAt: number }>('legacyPayments').find({ bookingId: { $in: bookingIds } }, { projection: { _id: 0, bookingId: 1, amountSatang: 1, paidAt: 1 } }).toArray() : [],
   ]);
   const paymentLines = new Map<string, PaymentLineRow[]>();
   for (const receipt of receipts) paymentLines.set(receipt.orderId, [...(paymentLines.get(receipt.orderId) || []), { ...receipt, source: 'slip' }]);
-  const orderByBooking = new Map(orders.filter(order => order.bookingId).map(order => [order.bookingId!, order.id]));
+  const orderByBooking = new Map(normalizedOrders.filter(order => order.bookingId).map(order => [order.bookingId!, order.id]));
   for (const payment of manualPayments) { const orderId = orderByBooking.get(payment.bookingId); if (orderId) paymentLines.set(orderId, [...(paymentLines.get(orderId) || []), { orderId, amountSatang: payment.amountSatang, paidAt: payment.paidAt, source: 'manual' }]); }
   const vans = vanIds.length ? await db.collection<{ id: string; vanNumber?: number }>('vans').find({ id: { $in: vanIds } }, { projection: { _id: 0, id: 1, vanNumber: 1 } }).toArray() : [];
   const vanNumbers = new Map(vans.map(van => [van.id, van.vanNumber ?? null]));
-  const bookingDetails = new Map(bookings.filter(booking => booking.id).map(booking => [booking.id!, { fullName: booking.fullName, seatLabel: booking.seatLabel, vanNumber: booking.vanId ? vanNumbers.get(booking.vanId) : null }]));
-  const summary = summarizeAccounts({ trips, orders: await reconcileLegacyPayments(db, orders), bookings, entries, partners, partnerTransactions, paymentLines, bookingDetails });
+  const bookingDetails = new Map(enrichedBookings.filter(booking => booking.id).map(booking => [booking.id!, { fullName: booking.fullName, seatLabel: booking.seatLabel, vanNumber: booking.vanId ? vanNumbers.get(booking.vanId) : null, bookingStatus: booking.status }]));
+  const summary = summarizeAccounts({ trips, orders: await reconcileLegacyPayments(db, normalizedOrders), bookings: enrichedBookings, entries, partners, partnerTransactions, paymentLines, bookingDetails });
   const profiles = await db.collection<{ lineUserId?: string; lineUserName?: string; fullName?: string; nickname?: string }>('profiles')
     .find({ lineUserId: { $exists: true, $ne: '' } }, { projection: { _id: 0, lineUserId: 1, lineUserName: 1, fullName: 1, nickname: 1 } })
     .sort({ fullName: 1, nickname: 1 })
@@ -518,12 +571,33 @@ export async function loadTripAccountsPage(input: { page?: number; pageSize?: nu
     db.collection<Partner>('partners').find({}, { projection: { _id: 0 } }).sort({ createdAt: 1 }).toArray(),
   ]);
   const ids = trips.map(t => t.id);
-  const [orders, bookings, entries, partnerTransactions] = await Promise.all([
-    db.collection<OrderRow>('paymentOrders').find({ tripId: { $in: ids } }, { projection: { _id: 0, id: 1, bookingId: 1, tripId: 1, totalSatang: 1, paidSatang: 1, creditUsedSatang: 1, status: 1, reviewRequired: 1, autoCancelledAt: 1 } }).toArray(),
-    db.collection<BookingRow>('bookings').find({ tripId: { $in: ids }, status: 'approved' }, { projection: { _id: 0, tripId: 1, status: 1, lineUserId: 1, adminPartnerId: 1 } }).toArray(),
+  const [orders, bookings, entries, partnerTransactions, vans] = await Promise.all([
+    db.collection<OrderRow>('paymentOrders').find({ tripId: { $in: ids } }, { projection: { _id: 0, id: 1, bookingId: 1, userName: 1, createdAt: 1, tripId: 1, totalSatang: 1, paidSatang: 1, creditUsedSatang: 1, status: 1, reviewRequired: 1, autoCancelledAt: 1, autoCancelReason: 1 } }).toArray(),
+    db.collection<BookingRow>('bookings').find({ tripId: { $in: ids } }, { projection: { _id: 0, id: 1, tripId: 1, status: 1, fullName: 1, seatLabel: 1, vanId: 1, seatId: 1, lineUserId: 1, adminPartnerId: 1, paymentOrderId: 1, paymentTotalSatang: 1, paymentExempt: 1 } }).toArray(),
     db.collection<AccountEntry>('accountEntries').find({ tripId: { $in: ids } }, { projection: { _id: 0 } }).toArray(),
     db.collection<PartnerTransaction>('partnerTransactions').find({}, { projection: { _id: 0 } }).toArray(),
+    db.collection<{ id: string; vanNumber?: number; seats?: { id?: string; type?: string }[] }>('vans').find({ tripId: { $in: ids } }, { projection: { _id: 0, id: 1, vanNumber: 1, seats: 1 } }).toArray(),
   ]);
-  const summary = summarizeAccounts({ trips, orders: await reconcileLegacyPayments(db, orders), bookings, entries, partners, partnerTransactions });
+  const seatTypeById = new Map(vans.flatMap(van => (van.seats || []).map(seat => [`${van.id}:${seat.id}`, seat.type || ''] as const)));
+  const enrichedBookings = bookings.map(booking => ({ ...booking, seatType: seatTypeById.get(`${booking.vanId}:${booking.seatId}`) || '' }));
+  // Match the Payments tab: only booking-backed balances are customer debt;
+  // abandoned payment checkouts without a booking are not included here.
+  const normalizedOrders = addBookingLedgerOrders(trips, orders, enrichedBookings).filter(order => !!order.bookingId);
+  const orderIds = normalizedOrders.map(order => order.id);
+  const bookingIds = normalizedOrders.map(order => order.bookingId).filter((id): id is string => !!id);
+  const [receipts, manualPayments] = await Promise.all([
+    db.collection<PaymentLineRow>('paymentReceipts').find({ orderId: { $in: orderIds }, paidAt: { $exists: true } }, { projection: { _id: 0, orderId: 1, amountSatang: 1, paidAt: 1 } }).toArray(),
+    bookingIds.length ? db.collection<{ bookingId: string; amountSatang: number; paidAt: number }>('legacyPayments').find({ bookingId: { $in: bookingIds } }, { projection: { _id: 0, bookingId: 1, amountSatang: 1, paidAt: 1 } }).toArray() : [],
+  ]);
+  const paymentLines = new Map<string, PaymentLineRow[]>();
+  for (const receipt of receipts) paymentLines.set(receipt.orderId, [...(paymentLines.get(receipt.orderId) || []), { ...receipt, source: 'slip' }]);
+  const orderByBooking = new Map(normalizedOrders.filter(order => order.bookingId).map(order => [order.bookingId!, order.id]));
+  for (const payment of manualPayments) {
+    const orderId = orderByBooking.get(payment.bookingId);
+    if (orderId) paymentLines.set(orderId, [...(paymentLines.get(orderId) || []), { orderId, amountSatang: payment.amountSatang, paidAt: payment.paidAt, source: 'manual' }]);
+  }
+  const vanNumbers = new Map(vans.map(van => [van.id, van.vanNumber ?? null]));
+  const bookingDetails = new Map(enrichedBookings.filter(booking => booking.id).map(booking => [booking.id!, { fullName: booking.fullName, seatLabel: booking.seatLabel, vanNumber: booking.vanId ? vanNumbers.get(booking.vanId) : null, bookingStatus: booking.status }]));
+  const summary = summarizeAccounts({ trips, orders: await reconcileLegacyPayments(db, normalizedOrders), bookings: enrichedBookings, entries, partners, partnerTransactions, paymentLines, bookingDetails });
   return { trips: summary.trips, total, page, pageSize };
 }

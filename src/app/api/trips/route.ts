@@ -125,7 +125,7 @@ export async function GET(request: Request) {
       // Capacity documents include holds whose initial order write is being
       // recovered. Once initialized they are the reservation authority.
       const capacities = await db.collection('paymentCapacity').find({}, { projection: { holds: 1 } }).toArray();
-      for (const capacity of capacities) byTrip.set(capacity._id, (capacity.holds || []).filter((hold: { paid: boolean; expiresAt: number }) => hold.paid || hold.expiresAt > Date.now()).length);
+      for (const capacity of capacities) byTrip.set(capacity._id, (capacity.holds || []).filter((hold: { paid: boolean; expiresAt: number; order?: { bookingId?: string; autoCancelledAt?: number } }) => !hold.order?.bookingId && !hold.order?.autoCancelledAt && (hold.paid || hold.expiresAt > Date.now())).length);
       for (const trip of enrichedTrips) trip.availableSeats = Math.max(0, trip.availableSeats - (byTrip.get(trip.id) || 0));
       return NextResponse.json({ success: true, trips: enrichedTrips, ...(paged ? { total: tripsResult.count || 0, page, pageSize } : {}) }, { headers: { 'Cache-Control': 'no-store' } });
     }

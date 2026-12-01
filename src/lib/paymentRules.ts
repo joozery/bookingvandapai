@@ -49,8 +49,12 @@ export function departureTimestamp(date: string, time: string): number {
  */
 export function depositSatang(trip: { cost: unknown; depositAmount?: unknown }): number {
   const totalSatang = toSatang(trip.cost);
-  const configured = Number(trip.depositAmount);
-  if (trip.depositAmount !== undefined && trip.depositAmount !== null && trip.depositAmount !== '' && Number.isFinite(configured) && configured > 0) {
+  return depositSatangForTotal(trip.depositAmount, totalSatang);
+}
+
+function depositSatangForTotal(depositAmount: unknown, totalSatang: number): number {
+  const configured = Number(depositAmount);
+  if (depositAmount !== undefined && depositAmount !== null && depositAmount !== '' && Number.isFinite(configured) && configured > 0) {
     const satang = toSatang(configured);
     if (satang < totalSatang) return satang;
   }
@@ -71,7 +75,7 @@ export function paymentQuote(trip: { cost: unknown; depositAmount?: unknown; fla
   const totalSatang = toSatang(effectiveTripCost(trip, now));
   const balanceDueAt = departureAt - BALANCE_DUE_MS;
   if (plan === 'deposit' && now >= balanceDueAt) throw new Error('เหลือไม่ถึง 7 วันก่อนเดินทาง กรุณาชำระเต็มจำนวน');
-  const amountSatang = plan === 'deposit' ? depositSatang(trip) : totalSatang;
+  const amountSatang = plan === 'deposit' ? depositSatangForTotal(trip.depositAmount, totalSatang) : totalSatang;
   return { totalSatang, amountSatang, balanceDueAt, departureAt };
 }
 
