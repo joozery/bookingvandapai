@@ -1,12 +1,12 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Download, RefreshCw, Search, ArrowDownLeft, ArrowUpRight, ArrowRight, ChevronLeft, ChevronRight, ChartNoAxesCombined, Wallet, Clock3, Users, Map as MapIcon, ReceiptText, LayoutDashboard, FileSpreadsheet, Plus, CircleHelp } from 'lucide-react';
+import { AlertTriangle, Download, RefreshCw, Search, ArrowDownLeft, ArrowUpRight, ArrowRight, ChevronLeft, ChevronRight, ChartNoAxesCombined, Wallet, Clock3, Users, Map as MapIcon, ReceiptText, LayoutDashboard, FileSpreadsheet, Plus, CircleHelp, RotateCcw } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { AdminPaymentRow } from '@/lib/adminPayments';
 import EntriesPanel, { EntryForm } from './EntriesPanel';
 import PartnersPanel from './PartnersPanel';
-import { fieldClass, money, PAYMENT_CATEGORY_ID, PAYMENT_CATEGORY_NAME, profitTone, queryPage, setQueryPage, Stat, thaiDate, type AccountingData } from './shared';
+import { fieldClass, money, PAYMENT_CATEGORY_ID, PAYMENT_CATEGORY_NAME, profitTone, queryPage, setQueryPage, Stat, thaiDate, Modal, type AccountingData } from './shared';
 
 const VIEWS = [
   { id: 'overview', label: 'ภาพรวม', icon: LayoutDashboard },
@@ -131,7 +131,7 @@ export default function AccountingTab() {
       {!data || (view !== 'overview' && !detailsLoaded) ? (
         loading && <div className="flex items-center justify-center gap-2 py-16 text-sm text-slate-400"><RefreshCw className="h-5 w-5 animate-spin text-violet-600" /> กำลังโหลดข้อมูลบัญชี...</div>
       ) : view === 'overview' ? <Overview data={data} status={overviewStatus} onStatusChange={changeOverviewStatus} onOpenTrip={openTrip} onView={changeView} />
-        : view === 'trip' ? <TripLedger data={data} tripId={effectiveTripId} tripStatus={tripStatusFilter} onTripChange={setTripId} onTripStatusChange={setTripStatusFilter} />
+        : view === 'trip' ? <TripLedger data={data} tripId={effectiveTripId} tripStatus={tripStatusFilter} onTripChange={setTripId} onTripStatusChange={setTripStatusFilter} onChanged={reload} />
         : view === 'income' ? <IncomeView data={data} onChanged={reload} onOpenTrip={openTrip} />
         : view === 'expense' ? <EntriesPanel type="expense" data={data} onChanged={reload} />
         : view === 'partners' ? <PartnersPanel data={data} onChanged={reload} />
@@ -305,10 +305,53 @@ function Breakdown({ title, rows, tone }: { title: string; rows: [string, number
 
 const categoryLabel = (data: AccountingData, id: string) => id === PAYMENT_CATEGORY_ID ? PAYMENT_CATEGORY_NAME : data.categories.find(c => c.id === id)?.name || 'ไม่ระบุหมวด';
 
-function TripLedger({ data, tripId, tripStatus, onTripChange, onTripStatusChange }: { data: AccountingData; tripId: string; tripStatus: 'active' | 'completed' | 'all'; onTripChange: (id: string) => void; onTripStatusChange: (status: 'active' | 'completed' | 'all') => void }) {
+type RestoreSeat = { vanId: string; vanNumber: number | null; seatId: string; seatLabel: string };
+type RestoreContext = {
+  booking: { id: string; fullName: string; nickname: string; phone: string; seatLabel: string };
+  trip: { id: string; name: string; departureDate: string; departureTime: string };
+  order: { totalSatang: number; paidSatang: number; balanceSatang: number };
+  originalSeat: RestoreSeat;
+  availableSeats: RestoreSeat[];
+};
+
+function TripLedger({ data, tripId, tripStatus, onTripChange, onTripStatusChange, onChanged }: { data: AccountingData; tripId: string; tripStatus: 'active' | 'completed' | 'all'; onTripChange: (id: string) => void; onTripStatusChange: (status: 'active' | 'completed' | 'all') => void; onChanged: () => Promise<void> }) {
   const visibleTrips = data.trips.filter(t => tripStatus === 'all' || t.status === tripStatus);
   const trip = data.trips.find(t => t.tripId === tripId);
   const entries = data.entries.filter(e => e.tripId === tripId);
+  const [restorePayment, setRestorePayment] = useState<NonNullable<typeof trip>['paymentDetails'][number] | null>(null);
+  const [restoreContext, setRestoreContext] = useState<RestoreContext | null>(null);
+  const [restoreSeat, setRestoreSeat] = useState('');
+  const [restoreReason, setRestoreReason] = useState('');
+  const [restoreLoading, setRestoreLoading] = useState(false);
+  const [restoreSaving, setRestoreSaving] = useState(false);
+  const [restoreError, setRestoreError] = useState('');
+  const canRestore = data.canEdit !== false && trip?.status === 'active';
+  const openRestore = async (payment: typeof restorePayment) => {
+    if (!payment?.bookingId || !canRestore) return;
+    setRestorePayment(payment); setRestoreContext(null); setRestoreSeat(''); setRestoreReason(''); setRestoreError(''); setRestoreLoading(true);
+    try {
+      const response = await fetch(`/api/admin/accounting/bookings/${encodeURIComponent(payment.bookingId)}/restore`, { cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error || 'โหลดข้อมูลกู้คืนไม่สำเร็จ');
+      const context = result as RestoreContext;
+      setRestoreContext(context);
+      const original = context.availableSeats.find(seat => seat.vanId === context.originalSeat.vanId && seat.seatId === context.originalSeat.seatId);
+      setRestoreSeat(original ? `${original.vanId}:${original.seatId}` : '');
+    } catch (error) { setRestoreError(error instanceof Error ? error.message : 'โหลดข้อมูลกู้คืนไม่สำเร็จ'); }
+    finally { setRestoreLoading(false); }
+  };
+  const saveRestore = async () => {
+    if (!restorePayment?.bookingId || !restoreSeat) return;
+    const [vanId, seatId] = restoreSeat.split(':');
+    setRestoreSaving(true); setRestoreError('');
+    try {
+      const response = await fetch(`/api/admin/accounting/bookings/${encodeURIComponent(restorePayment.bookingId)}/restore`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ vanId, seatId, reason: restoreReason.trim() || 'กู้คืนจากรายการบัญชีรายทริป' }) });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error || 'กู้คืนการจองไม่สำเร็จ');
+      setRestorePayment(null); setRestoreContext(null); await onChanged();
+    } catch (error) { setRestoreError(error instanceof Error ? error.message : 'กู้คืนการจองไม่สำเร็จ'); }
+    finally { setRestoreSaving(false); }
+  };
   if (!trip) return <p className="py-12 text-center text-sm text-slate-400">ยังไม่มีทริป</p>;
   const retainedCancelledIncome = trip.paymentDetails.filter(payment => payment.bookingStatus === 'rejected').reduce((sum, payment) => sum + payment.paidSatang, 0);
   const normalCustomerIncome = Math.max(0, trip.paymentIncomeSatang - retainedCancelledIncome);
@@ -349,7 +392,7 @@ function TripLedger({ data, tripId, tripStatus, onTripChange, onTripStatusChange
       </div>
       <div className="overflow-hidden rounded-3xl border border-slate-200/70 bg-white shadow-sm">
         <h3 className="flex items-center gap-2 border-b border-slate-100 px-5 py-4 text-sm font-black text-slate-800"><ReceiptText className="h-4 w-4 text-violet-500" />รายการบันทึกของทริปนี้<span className="ml-auto text-[10px] font-medium text-slate-400">{entries.length + trip.paymentDetails.length} รายการ</span></h3>
-        {trip.paymentDetails.length > 0 && <div className="border-b border-slate-100 bg-emerald-50/40 px-4 py-3"><p className="mb-2 text-[11px] font-black text-emerald-800">รายรับจากลูกทริป / เงินที่รับจริง</p><div className="overflow-x-auto"><table className="w-full min-w-[680px] text-sm"><thead className="text-left text-[10px] font-bold text-slate-400"><tr><th className="px-2 py-2">วันที่</th><th className="px-2 py-2">ชื่อจริง</th><th className="px-2 py-2">รถตู้</th><th className="px-2 py-2">ที่นั่ง</th><th className="px-2 py-2">รายละเอียด</th><th className="px-2 py-2 text-right">จำนวนเงิน</th></tr></thead><tbody className="divide-y divide-emerald-100">{[...trip.paymentDetails].sort((a, b) => b.date.localeCompare(a.date)).map(payment => { const cancelled = payment.status === 'cancelled-retained'; return <tr key={payment.id} className={cn(cancelled && 'bg-orange-50/70')}><td className="px-2 py-2 text-[11px] text-slate-500">{thaiDate(payment.date)}</td><td className="px-2 py-2 font-semibold text-slate-700">{payment.fullName}</td><td className="px-2 py-2 text-slate-600">{payment.vanNumber ?? '-'}</td><td className="px-2 py-2 text-slate-600">{payment.seatLabel}</td><td className={cn('px-2 py-2 text-[11px]', cancelled ? 'font-bold text-orange-700' : 'text-slate-500')}>{payment.label}{cancelled ? ' · ยกเลิกการจอง/เก็บมัดจำ' : ''}{cancelled && payment.autoCancelledAt ? <span className="block text-orange-700">ยกเลิกวันที่ {thaiDate(new Date(payment.autoCancelledAt).toISOString().slice(0, 10))}</span> : null}{payment.autoCancelReason && <span className="block text-orange-700">{payment.autoCancelReason}</span>}</td><td className={cn('px-2 py-2 text-right font-bold', cancelled ? 'text-orange-600' : 'text-emerald-600')}>+{money(payment.paidSatang)}</td></tr>; })}</tbody></table></div></div>}
+        {trip.paymentDetails.length > 0 && <div className="border-b border-slate-100 bg-emerald-50/40 px-4 py-3"><p className="mb-2 text-[11px] font-black text-emerald-800">รายรับจากลูกทริป / เงินที่รับจริง</p><div className="overflow-x-auto"><table className="w-full min-w-[820px] text-sm"><thead className="text-left text-[10px] font-bold text-slate-400"><tr><th className="px-2 py-2">วันที่</th><th className="px-2 py-2">ชื่อจริง</th><th className="px-2 py-2">รถตู้</th><th className="px-2 py-2">ที่นั่ง</th><th className="px-2 py-2">รายละเอียด</th><th className="px-2 py-2 text-right">จำนวนเงิน</th><th className="px-2 py-2 text-right">จัดการ</th></tr></thead><tbody className="divide-y divide-emerald-100">{[...trip.paymentDetails].sort((a, b) => b.date.localeCompare(a.date)).map(payment => { const cancelled = payment.status === 'cancelled-retained'; return <tr key={payment.id} className={cn(cancelled && 'bg-orange-50/70')}><td className="px-2 py-2 text-[11px] text-slate-500">{thaiDate(payment.date)}</td><td className="px-2 py-2 font-semibold text-slate-700">{payment.fullName}</td><td className="px-2 py-2 text-slate-600">{payment.vanNumber ?? '-'}</td><td className="px-2 py-2 text-slate-600">{payment.seatLabel}</td><td className={cn('px-2 py-2 text-[11px]', cancelled ? 'font-bold text-orange-700' : 'text-slate-500')}>{payment.label}{cancelled ? ' · ยกเลิกการจอง/เก็บมัดจำ' : ''}{cancelled && payment.autoCancelledAt ? <span className="block text-orange-700">ยกเลิกวันที่ {thaiDate(new Date(payment.autoCancelledAt).toISOString().slice(0, 10))}</span> : null}{payment.autoCancelReason && <span className="block text-orange-700">{payment.autoCancelReason}</span>}</td><td className={cn('px-2 py-2 text-right font-bold', cancelled ? 'text-orange-600' : 'text-emerald-600')}>+{money(payment.paidSatang)}</td><td className="px-2 py-2 text-right">{canRestore && cancelled && payment.bookingId && <button type="button" onClick={() => void openRestore(payment)} className="inline-flex items-center gap-1 rounded-lg border border-violet-200 px-2.5 py-1.5 text-xs font-bold text-violet-700 hover:bg-violet-50"><RotateCcw className="h-3.5 w-3.5" />กู้คืนการจอง</button>}</td></tr>; })}</tbody></table></div></div>}
         {entries.length === 0 ? <p className="py-8 text-center text-sm text-slate-400">ยังไม่มีรายการ (เพิ่มได้ที่แท็บรายรับ / รายจ่าย)</p> : (
           <ul className="divide-y divide-slate-100 text-sm">
             {entries.map(e => (
@@ -362,6 +405,26 @@ function TripLedger({ data, tripId, tripStatus, onTripChange, onTripStatusChange
           </ul>
         )}
       </div>
+      {restorePayment && <Modal title="กู้คืนการจอง" subtitle="นำลูกค้ากลับเข้าสู่ทริปเดิมโดยไม่สร้างรายการชำระเงินใหม่" onClose={() => { if (!restoreSaving) { setRestorePayment(null); setRestoreContext(null); } }}>
+        {restoreLoading ? <div className="py-8 text-center text-sm text-slate-500">กำลังโหลดข้อมูลทริปและที่นั่ง...</div> : restoreContext ? <div className="space-y-4">
+          <div className="space-y-2 rounded-2xl bg-violet-50 p-4 text-sm">
+            <p><span className="text-slate-500">ทริป:</span> <b>{restoreContext.trip.name}</b></p>
+            <p><span className="text-slate-500">วันเดินทาง:</span> <b>{thaiDate(restoreContext.trip.departureDate)} เวลา {restoreContext.trip.departureTime || '-'}</b></p>
+            <p><span className="text-slate-500">ลูกค้า:</span> <b>{restoreContext.booking.fullName || restoreContext.booking.nickname || '-'}</b></p>
+            <p><span className="text-slate-500">ที่นั่งเดิม:</span> <b>{restoreContext.originalSeat.seatLabel || restoreContext.booking.seatLabel || '-'}</b></p>
+            <p><span className="text-slate-500">ยอดชำระแล้ว:</span> <b className="text-emerald-700">{money(restoreContext.order.paidSatang)}</b></p>
+            <p><span className="text-slate-500">ยอดค้างชำระหากกลับมาเดินทาง:</span> <b className="text-amber-700">{money(restoreContext.order.balanceSatang)}</b></p>
+          </div>
+          <label className="block text-xs font-bold text-slate-700">เลือกที่นั่งที่จะกู้คืน<select value={restoreSeat} onChange={event => setRestoreSeat(event.target.value)} className={fieldClass}>
+            <option value="">เลือกที่นั่ง</option>
+            {restoreContext.availableSeats.map(seat => <option key={`${seat.vanId}:${seat.seatId}`} value={`${seat.vanId}:${seat.seatId}`}>รถ {seat.vanNumber ?? '-'} · ที่นั่ง {seat.seatLabel}</option>)}
+          </select></label>
+          {!restoreContext.availableSeats.length && <p className="rounded-xl bg-rose-50 p-3 text-xs font-bold text-rose-700">ไม่มีที่นั่งว่างสำหรับกู้คืนรายการนี้</p>}
+          <label className="block text-xs font-bold text-slate-700">เหตุผลการกู้คืน (ไม่บังคับ)<textarea value={restoreReason} onChange={event => setRestoreReason(event.target.value)} rows={2} maxLength={300} placeholder="เช่น ลูกค้ายืนยันกลับมาเดินทาง" className="mt-1.5 w-full resize-none rounded-xl border border-slate-200 bg-slate-50/50 p-3 text-sm font-normal outline-none focus:border-violet-400 focus:bg-white" /></label>
+          {restoreError && <p className="rounded-xl bg-rose-50 p-3 text-xs font-bold text-rose-700">{restoreError}</p>}
+          <div className="flex gap-2"><button type="button" onClick={() => { setRestorePayment(null); setRestoreContext(null); }} disabled={restoreSaving} className="h-11 flex-1 rounded-xl border border-slate-200 text-sm font-bold text-slate-600">ยกเลิก</button><button type="button" onClick={() => void saveRestore()} disabled={restoreSaving || !restoreSeat || !restoreContext.availableSeats.length} className="h-11 flex-1 rounded-xl bg-violet-600 text-sm font-bold text-white hover:bg-violet-700 disabled:opacity-40">{restoreSaving ? 'กำลังบันทึก...' : 'ยืนยันกู้คืนการจอง'}</button></div>
+        </div> : <p className="rounded-xl bg-rose-50 p-3 text-sm font-bold text-rose-700">{restoreError || 'ไม่พบข้อมูลกู้คืน'}</p>}
+      </Modal>}
     </div>
   );
 }
