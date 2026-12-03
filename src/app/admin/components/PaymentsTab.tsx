@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, Download, Edit2, Plus, RefreshCw, Search, Upload, Wallet, X } from 'lucide-react';
+import { CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Download, Edit2, Plus, RefreshCw, Search, Upload, Wallet, X } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import type { AdminPaymentRow } from '@/lib/adminPayments';
@@ -46,7 +46,7 @@ async function fetchPayments(page: number, q: string, tripId: string, state: str
         // Keep the three displayed amounts internally consistent even if an older
         // legacy order has a stale paidSatang snapshot.
         const paidSatang = Math.max(0, candidate.totalSatang - candidate.balanceSatang);
-        const stateValue = candidate.paymentExempt ? 'exempt' : candidate.balanceSatang === 0 ? 'paid' : paidSatang > 0 ? 'partial' : 'unpaid';
+        const stateValue = candidate.paymentExempt ? 'exempt' : candidate.payments?.some(payment => payment.reviewRequired) ? 'review' : candidate.balanceSatang === 0 ? 'paid' : paidSatang > 0 ? 'partial' : 'unpaid';
         return {
           id: `booking:${candidate.bookingId}`, tripId: candidate.tripId, tripName: candidate.tripName, departureAt: Date.parse(`${candidate.departureDate}T00:00:00+07:00`), balanceDueAt: candidate.balanceDueAt || 0, createdAt: Date.now(),
           plan: 'full', state: stateValue as AdminPaymentRow['state'], stateLabel: candidate.paymentExempt ? 'ยกเว้นค่าใช้จ่าย' : stateValue === 'paid' ? 'ชำระครบถ้วน' : stateValue === 'partial' ? 'ชำระบางส่วน' : 'รอชำระ',
@@ -85,6 +85,7 @@ export default function PaymentsTab({ trips }: { trips: Trip[] }) {
   const [legacyBookingId, setLegacyBookingId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [editing, setEditing] = useState<AdminPaymentRow | null>(null);
+  const [reviewing, setReviewing] = useState<AdminPaymentRow | null>(null);
   const [cancelling, setCancelling] = useState<AdminPaymentRow | null>(null);
   const [canEdit, setCanEdit] = useState(false);
   const [remoteTotal, setRemoteTotal] = useState(0);
@@ -269,6 +270,9 @@ export default function PaymentsTab({ trips }: { trips: Trip[] }) {
                               <Edit2 className="h-3.5 w-3.5" /> แก้ยอด
                             </button>
                           )}
+                          {canEdit && row.state === 'review' && <button type="button" onClick={() => setReviewing(row)} className="ml-1 inline-flex items-center gap-1 rounded-lg border border-emerald-200 px-2.5 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50">
+                            <CheckCircle2 className="h-3.5 w-3.5" /> ยืนยันยอด
+                          </button>}
                           {canEdit && row.booking?.id && ['approved', 'pending', 'cancel_pending'].includes(row.booking.status) && <button type="button" onClick={() => setCancelling(row)} className="ml-1 inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50">ยกเลิกไม่คืนเงิน</button>}
                         </td>
                       </tr>
@@ -284,8 +288,57 @@ export default function PaymentsTab({ trips }: { trips: Trip[] }) {
       </div>
 
       {editing && <AdjustDialog row={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setSummaryRefresh(value => value + 1); void load(); }} />}
+      {reviewing && <ReviewDialog row={reviewing} onClose={() => setReviewing(null)} onSaved={() => { setReviewing(null); setSummaryRefresh(value => value + 1); void load(); }} />}
       {cancelling && <CancellationDialog row={cancelling} onClose={() => setCancelling(null)} onSaved={() => { setCancelling(null); setSummaryRefresh(value => value + 1); void load(); }} />}
       {legacyOpen && <LegacyPaymentDialog trips={trips} initialBookingId={legacyBookingId} initialTripStatus={tripStatus} onClose={() => { setLegacyOpen(false); setLegacyBookingId(null); }} onChanged={() => { setSummaryRefresh(value => value + 1); void load(); }} onSaved={() => { setLegacyOpen(false); setLegacyBookingId(null); setSummaryRefresh(value => value + 1); void load(); }} />}
+    </div>
+  );
+}
+
+function ReviewDialog({ row, onClose, onSaved }: { row: AdminPaymentRow; onClose: () => void; onSaved: () => void }) {
+  const [note, setNote] = useState('ตรวจสอบสลิปและยอดโอนกับบัญชีธนาคารแล้ว');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const receipt = row.receipts.find(item => item.reviewRequired);
+
+  const confirm = async () => {
+    setBusy(true); setError('');
+    try {
+      const reviewId = row.booking?.paymentOrderId || row.id;
+      const response = await fetch(`/api/admin/payments/${encodeURIComponent(reviewId)}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note }) });
+      const data = await response.json();
+      if (!response.ok || !data.success) throw new Error(data.error || 'ยืนยันยอดไม่สำเร็จ');
+      onSaved();
+    } catch (e) { setError(e instanceof Error ? e.message : 'ยืนยันยอดไม่สำเร็จ'); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onClick={onClose}>
+      <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl" onClick={event => event.stopPropagation()}>
+        <div className="mb-4 flex items-start justify-between gap-3">
+          <div>
+            <h3 className="font-black text-slate-900">ยืนยันยอดที่รอตรวจสอบ</h3>
+            <p className="text-xs text-slate-500">{row.booking?.fullName || row.userName} · {row.tripName}</p>
+          </div>
+          <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-600" aria-label="ปิด"><X className="h-5 w-5" /></button>
+        </div>
+        <div className="space-y-3 text-sm">
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+            <p className="font-black">ตรวจสอบสลิปกับรายการเงินเข้าแล้วก่อนกดยืนยัน</p>
+            <p className="mt-1">ยอดจากสลิป: <b>{receipt ? money(receipt.amountSatang) : 'ไม่พบยอด'}</b> · ยอดชำระสะสมเดิม: <b>{money(row.paidSatang)}</b></p>
+          </div>
+          <label className="block">
+            <span className="text-xs font-bold text-slate-700">เหตุผล / หมายเหตุ <span className="text-rose-500">*</span></span>
+            <Input value={note} onChange={event => setNote(event.target.value)} className="mt-1 h-10" placeholder="เช่น ตรวจสอบยอดเงินเข้าแล้วตรงกับสลิป" />
+          </label>
+          {error && <p className="rounded-xl bg-rose-50 p-3 text-xs font-bold text-rose-700">{error}</p>}
+          <div className="flex gap-2">
+            <button type="button" onClick={onClose} disabled={busy} className="h-10 flex-1 rounded-xl border border-slate-200 text-sm font-bold text-slate-600">ยกเลิก</button>
+            <button type="button" onClick={() => void confirm()} disabled={busy || !note.trim() || !receipt} className="h-10 flex-1 rounded-xl bg-emerald-600 text-sm font-bold text-white disabled:opacity-40">{busy ? 'กำลังยืนยัน...' : 'ยืนยันยอด'}</button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

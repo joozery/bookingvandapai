@@ -204,6 +204,36 @@ export function filterPayments(rows: AdminPaymentRow[], filter: PaymentFilter): 
   });
 }
 
+/** Manually confirms one verified-but-unapplied/reviewed slip after an admin has checked it. */
+export async function confirmReviewPayment(orderId: string, note: unknown, by: string) {
+  const reason = typeof note === 'string' ? note.trim().slice(0, 300) : '';
+  if (!reason) throw new Error('กรุณาระบุเหตุผลในการยืนยันยอด');
+  const db = await paymentDb();
+  const orders = db.collection<PaymentOrder>('paymentOrders');
+  const receipts = db.collection<PaymentReceipt>('paymentReceipts');
+  const order = await orders.findOne({ id: orderId });
+  if (!order) throw new Error('ไม่พบรายการชำระเงิน');
+  if (!order.reviewRequired && order.status !== 'expired') throw new Error('รายการนี้ไม่อยู่ในสถานะรอการยืนยัน');
+  const reviewReceipts = await receipts.find({ orderId, reviewRequired: true }).sort({ recordedAt: -1 }).toArray();
+  if (reviewReceipts.length !== 1) throw new Error(reviewReceipts.length ? 'พบสลิปที่รอตรวจสอบมากกว่าหนึ่งรายการ กรุณาตรวจสอบแยกเป็นรายสลิป' : 'ไม่พบสลิปที่รอการยืนยัน');
+  const receipt = reviewReceipts[0];
+  const alreadyCounted = (order.appliedReceipts || []).includes(receipt.transactionKey);
+  const paidSatang = order.paidSatang + (alreadyCounted ? 0 : receipt.amountSatang);
+  if (paidSatang > order.totalSatang) throw new Error('ยอดสลิปสูงกว่ายอดที่ต้องชำระ ไม่สามารถยืนยันอัตโนมัติได้');
+  const updated = await orders.findOneAndUpdate(
+    { id: orderId, reviewRequired: order.reviewRequired, paidSatang: order.paidSatang, status: order.status },
+    {
+      $set: { paidSatang, status: paidSatang >= order.totalSatang ? 'paid' : paidSatang > 0 ? 'deposit_paid' : 'pending', amountSatang: 0 },
+      $unset: { reviewRequired: '', verifyToken: '', verifyUntil: '', qrCode: '', verificationReceivers: '' },
+      ...(alreadyCounted ? {} : { $addToSet: { appliedReceipts: receipt.transactionKey } }),
+    },
+    { returnDocument: 'after', projection: { _id: 0 } },
+  );
+  if (!updated) throw new Error('รายการถูกเปลี่ยนแปลงระหว่างตรวจสอบ กรุณาโหลดใหม่แล้วลองอีกครั้ง');
+  await receipts.updateOne({ transactionKey: receipt.transactionKey, orderId }, { $set: { applied: true, reviewRequired: false } });
+  return { order: updated, receipt, note: reason, by };
+}
+
 /**
  * Changes the amount a customer owes on one order (e.g. a discount or extra
  * charge). The balance is recalculated from the verified paid amount. Only
