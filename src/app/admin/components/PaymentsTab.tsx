@@ -17,6 +17,7 @@ const dateOnlyBangkok = (ms?: number) => (ms ? new Date(ms + 7 * 60 * 60 * 1000)
 const STATES = [
   { id: 'bookings', label: 'รายการจองที่นั่ง' },
   { id: 'received', label: 'มีการชำระเงิน' },
+  { id: 'latest', label: 'รายการชำระล่าสุด' },
   { id: 'active', label: 'ทั้งหมด (ไม่รวมที่หมดเวลา)' },
   { id: 'all', label: 'ทั้งหมด' },
   { id: 'partial', label: 'ชำระบางส่วน' },

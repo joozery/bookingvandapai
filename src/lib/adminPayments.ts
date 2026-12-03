@@ -42,7 +42,7 @@ function paymentOrderFilter(options: AdminPaymentPageOptions, now: number, searc
     else if (options.state === 'lapsed') and.push({ $or: [{ status: 'expired' }, { status: 'pending', expiresAt: { $lte: now } }] });
     else if (options.state === 'unpaid') filter.status = 'pending';
     else if (options.state === 'active') and.push({ $nor: [{ status: 'expired' }, { status: 'pending', expiresAt: { $lte: now } }] });
-    else if (options.state === 'received') and.push({ $or: [{ status: 'paid' }, { status: 'deposit_paid' }, { reviewRequired: true }] });
+    else if (options.state === 'received' || options.state === 'latest') and.push({ $or: [{ status: 'paid' }, { status: 'deposit_paid' }, { reviewRequired: true }] });
   }
   if (and.length) filter.$and = and;
   return filter;
@@ -84,7 +84,9 @@ export async function loadAdminPayments(now = Date.now(), options: AdminPaymentP
     // Never expose QR payloads, verification tokens/receivers or claim copies.
     projection: { _id: 0, qrCode: 0, verifyToken: 0, verificationReceivers: 0, bookingClaim: 0, appliedReceipts: 0 },
   }).sort({ createdAt: -1 });
-  if (options.page) cursor.skip((page - 1) * pageSize).limit(pageSize);
+  // The latest-payment view must inspect every matching order before paging,
+  // because a balance receipt can be newer than the order's createdAt.
+  if (options.page && options.state !== 'latest') cursor.skip((page - 1) * pageSize).limit(pageSize);
   const orders = await cursor.toArray();
   if (!orders.length) return [];
   const orderIds = orders.map(order => order.id);
@@ -107,7 +109,7 @@ export async function loadAdminPayments(now = Date.now(), options: AdminPaymentP
   const legacyByBooking = new Map<string, LegacyPayment[]>();
   for (const payment of legacyPayments) legacyByBooking.set(payment.bookingId, [...(legacyByBooking.get(payment.bookingId) || []), payment]);
 
-  return orders.map(order => {
+  const rows = orders.map(order => {
     const booking = (order.bookingId && bookingById.get(order.bookingId)) || bookingByOrder.get(order.id) || null;
     const state = paymentState(order, now);
     return {
@@ -142,6 +144,14 @@ export async function loadAdminPayments(now = Date.now(), options: AdminPaymentP
       lastVerification: order.lastVerification ? { code: order.lastVerification.code, message: order.lastVerification.message, checkedAt: order.lastVerification.checkedAt } : null,
     };
   });
+  if (options.state === 'latest') {
+    rows.sort((a, b) => {
+      const latest = (row: AdminPaymentRow) => row.receipts.reduce((max, receipt) => Math.max(max, receipt.paidAt || receipt.recordedAt || 0), 0);
+      return latest(b) - latest(a) || b.createdAt - a.createdAt;
+    });
+    return rows.slice((page - 1) * pageSize, page * pageSize);
+  }
+  return rows;
 }
 
 export async function countAdminPayments(now = Date.now(), options: AdminPaymentPageOptions = {}) {
