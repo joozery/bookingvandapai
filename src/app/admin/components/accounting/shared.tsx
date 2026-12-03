@@ -12,7 +12,7 @@ export const PAYMENT_CATEGORY_ID = 'customer-payments';
 export const PAYMENT_CATEGORY_NAME = 'ค่าทริปจากลูกทริป (ระบบชำระเงิน)';
 
 export const money = (satang: number) =>
-  `${satang < 0 ? '-' : ''}฿${(Math.abs(satang) / 100).toLocaleString('th-TH', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+  `${satang < 0 ? '-' : ''}฿ ${(Math.abs(satang) / 100).toLocaleString('th-TH', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
 export const thaiDate = (iso: string) => (iso ? new Date(`${iso}T00:00:00+07:00`).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', timeZone: 'Asia/Bangkok' }) : '-');
 export const today = () => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
 export const queryPage = () => typeof window === 'undefined' ? 1 : Math.max(1, Number(new URLSearchParams(window.location.search).get('page')) || 1);
