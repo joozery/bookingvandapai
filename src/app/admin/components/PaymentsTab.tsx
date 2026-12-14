@@ -638,10 +638,16 @@ function LegacyPaymentDialog({ trips, initialBookingId, initialTripStatus, onClo
     try {
       let response: Response;
       if (editingPaymentId) {
-        response = await fetch(`/api/admin/payments/legacy/${encodeURIComponent(editingPaymentId)}`, {
-          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ amountBaht: Number(amount), paidAt, method, note }),
-        });
+        if (slip) {
+          const form = new FormData();
+          form.set('amountBaht', amount); form.set('paidAt', paidAt); form.set('method', method); form.set('note', note); form.set('receipt', slip);
+          response = await fetch(`/api/admin/payments/legacy/${encodeURIComponent(editingPaymentId)}`, { method: 'PATCH', body: form });
+        } else {
+          response = await fetch(`/api/admin/payments/legacy/${encodeURIComponent(editingPaymentId)}`, {
+            method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ amountBaht: Number(amount), paidAt, method, note }),
+          });
+        }
       } else {
         const form = new FormData();
         form.set('bookingId', selected.bookingId); form.set('amountBaht', amount); form.set('paidAt', paidAt); form.set('method', method); form.set('note', note);

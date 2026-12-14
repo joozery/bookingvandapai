@@ -277,7 +277,7 @@ export async function recordLegacyPayment(input: { bookingId: string; amountBaht
   return { payment, order: await db.collection<PaymentOrder>('paymentOrders').findOne({ id: orderId }) };
 }
 
-export async function updateLegacyPayment(id: string, input: { amountBaht: unknown; paidAt?: unknown; method?: unknown; note?: unknown }, updatedBy: string, remove = false) {
+export async function updateLegacyPayment(id: string, input: { amountBaht?: unknown; paidAt?: unknown; method?: unknown; note?: unknown; receiptKey?: string; receiptContentType?: string }, updatedBy: string, remove = false) {
   await ensureIndexes();
   const db = await paymentDb();
   const payments = db.collection<LegacyPayment>('legacyPayments');
@@ -297,7 +297,7 @@ export async function updateLegacyPayment(id: string, input: { amountBaht: unkno
     const paidAt = input.paidAt ? Date.parse(String(input.paidAt)) : current.paidAt;
     if (!Number.isFinite(paidAt)) throw new Error('วันที่ชำระเงินไม่ถูกต้อง');
     const method = input.method === 'cash' || input.method === 'other' ? input.method : 'bank_transfer';
-    await payments.updateOne({ id }, { $set: { amountSatang, paidAt, method, note: typeof input.note === 'string' ? input.note.trim().slice(0, 500) : '', updatedAt: Date.now(), updatedBy } });
+    await payments.updateOne({ id }, { $set: { amountSatang, paidAt, method, note: typeof input.note === 'string' ? input.note.trim().slice(0, 500) : '', ...(input.receiptKey ? { receiptKey: input.receiptKey, receiptContentType: input.receiptContentType } : {}), updatedAt: Date.now(), updatedBy } });
   }
   const manualTotal = remove ? manualOthers : manualOthers + toSatang(input.amountBaht);
   const paidTotal = systemPaid + manualTotal;
@@ -309,5 +309,5 @@ export async function updateLegacyPayment(id: string, input: { amountBaht: unkno
       await db.collection<PaymentOrder>('paymentOrders').updateOne({ id: order.id }, { $set: { paidSatang: paidTotal, status: statusFor(totalSatang, paidTotal), amountSatang: 0 } });
     }
   }
-  return { bookingId: current.bookingId, paidSatang: paidTotal, balanceSatang: Math.max(0, totalSatang - paidTotal) };
+  return { bookingId: current.bookingId, paidSatang: paidTotal, balanceSatang: Math.max(0, totalSatang - paidTotal), ...(remove || !input.receiptKey ? {} : { receiptKey: input.receiptKey }), ...(current.receiptKey && input.receiptKey && current.receiptKey !== input.receiptKey ? { previousReceiptKey: current.receiptKey } : {}) };
 }
