@@ -16,6 +16,7 @@ export interface AdminUser {
   username: string;
   name: string;
   avatar_url?: string;
+  color?: string | null;
   permissions: string[];
   isBlocked: boolean;
   createdAt: string;
@@ -37,6 +38,7 @@ export default function AdminsTab() {
   const [formUsername, setFormUsername] = useState('');
   const [formPassword, setFormPassword] = useState('');
   const [formName, setFormName] = useState('');
+  const [formColor, setFormColor] = useState('#7c3aed');
   const [formBlocked, setFormBlocked] = useState(false);
   const [formPermissions, setFormPermissions] = useState<string[]>([]);
   const { data: session } = useSession();
@@ -75,6 +77,7 @@ export default function AdminsTab() {
     setFormUsername('');
     setFormPassword('');
     setFormName('');
+    setFormColor('#7c3aed');
     setFormBlocked(false);
     setFormPermissions([]);
     setEditingId(null);
@@ -87,6 +90,7 @@ export default function AdminsTab() {
     setFormUsername(admin.username);
     setFormPassword(''); // don't show password
     setFormName(admin.name);
+    setFormColor(admin.color || '#7c3aed');
     setFormPermissions(admin.permissions || []);
     setFormBlocked(admin.isBlocked);
     setEditingId(admin.id);
@@ -138,7 +142,8 @@ export default function AdminsTab() {
         name: formName.trim(), 
         permissions: formPermissions,
         isBlocked: formBlocked,
-        avatar_url: finalAvatarUrl
+        avatar_url: finalAvatarUrl,
+        color: formColor
       };
 
       if (!editingId) {
@@ -304,6 +309,14 @@ export default function AdminsTab() {
               </div>
 
               <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-600">สีประจำบัญชีสำหรับ Audit</label>
+                <div className="flex items-center gap-2">
+                  <input type="color" value={formColor} onChange={e => setFormColor(e.target.value)} className="h-10 w-14 cursor-pointer rounded-lg border border-slate-200 bg-white p-1" aria-label="เลือกสีประจำบัญชี" />
+                  <span className="font-mono text-xs text-slate-500">{formColor}</span>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
                 <label className="text-xs font-bold text-slate-600">Password {editingId && '(กรอกเมื่อต้องการเปลี่ยน)'} {!editingId && <span className="text-rose-500">*</span>}</label>
                 <div className="relative">
                   <Key className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
@@ -406,10 +419,10 @@ export default function AdminsTab() {
                 <tbody className="divide-y divide-slate-50">
                   {admins.map((admin) => {
                     return (
-                      <tr key={admin.id} className={cn("hover:bg-slate-50/50 transition group", admin.isBlocked && "bg-rose-50/30")}>
+                      <tr key={admin.id} style={!admin.isBlocked && admin.color ? { backgroundColor: `color-mix(in srgb, ${admin.color} 10%, white)` } : undefined} className={cn("hover:bg-slate-50/50 transition group", admin.isBlocked && "bg-rose-50/30")}>
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-3">
-                            <div className={cn("w-9 h-9 rounded-full overflow-hidden flex items-center justify-center text-white font-bold text-xs shrink-0 border border-slate-200", admin.isBlocked ? "bg-rose-400" : "bg-gradient-to-br from-violet-500 to-purple-600")}>
+                            <div style={!admin.isBlocked && admin.color ? { backgroundColor: admin.color } : undefined} className={cn("w-9 h-9 rounded-full overflow-hidden flex items-center justify-center text-white font-bold text-xs shrink-0 border border-slate-200", admin.isBlocked ? "bg-rose-400" : !admin.color && "bg-gradient-to-br from-violet-500 to-purple-600")}>
                               {admin.avatar_url ? (
                                 <img src={admin.avatar_url} alt="" className="w-full h-full object-cover" />
                               ) : (
@@ -476,10 +489,10 @@ export default function AdminsTab() {
             {/* Mobile Card View */}
             <div className="md:hidden divide-y divide-slate-100">
               {admins.map((admin) => (
-                <div key={admin.id} className={cn("p-4 flex flex-col gap-3", admin.isBlocked && "bg-rose-50/30")}>
+                <div key={admin.id} style={!admin.isBlocked && admin.color ? { backgroundColor: `color-mix(in srgb, ${admin.color} 10%, white)` } : undefined} className={cn("p-4 flex flex-col gap-3", admin.isBlocked && "bg-rose-50/30")}>
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-3">
-                      <div className={cn("w-10 h-10 rounded-full overflow-hidden flex items-center justify-center text-white font-bold text-sm shrink-0 border border-slate-200", admin.isBlocked ? "bg-rose-400" : "bg-gradient-to-br from-violet-500 to-purple-600")}>
+                      <div style={!admin.isBlocked && admin.color ? { backgroundColor: admin.color } : undefined} className={cn("w-10 h-10 rounded-full overflow-hidden flex items-center justify-center text-white font-bold text-sm shrink-0 border border-slate-200", admin.isBlocked ? "bg-rose-400" : !admin.color && "bg-gradient-to-br from-violet-500 to-purple-600")}>
                         {admin.avatar_url ? (
                           <img src={admin.avatar_url} alt="" className="w-full h-full object-cover" />
                         ) : (

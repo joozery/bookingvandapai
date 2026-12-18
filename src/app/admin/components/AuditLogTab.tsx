@@ -88,18 +88,18 @@ export default function AuditLogTab() {
         {!result?.logs.length ? (
           <div className="flex flex-col items-center gap-2 py-16 text-sm text-slate-400"><History className="h-10 w-10 opacity-30" />{loading ? 'กำลังโหลด...' : 'ยังไม่มีประวัติ'}</div>
         ) : (
-          <ul className="divide-y divide-slate-100">
+          <ul className="divide-y divide-slate-900/35">
             {result.logs.map(log => {
               const expanded = open === log.id;
               const action = ACTIONS[log.action] || ACTIONS.other;
               return (
                 <li key={log.id}>
-                  <button type="button" onClick={() => setOpen(expanded ? null : log.id)} className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-slate-50">
+                  <button type="button" onClick={() => setOpen(expanded ? null : log.id)} style={log.actorColor ? { backgroundColor: `color-mix(in srgb, ${log.actorColor} 10%, white)` } : undefined} className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-slate-50">
                     <span className={cn('mt-0.5 shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-bold', action.style)}>{action.label}</span>
                     <span className="min-w-0 flex-1">
                       <span className="block text-sm font-semibold text-slate-800">{log.summary}</span>
                       <span className="mt-0.5 block text-xs text-slate-500">
-                        <b className="text-slate-700">{log.actorName || log.actorUsername}</b> · {when(log.at)} · {RESOURCES[log.resource] || log.resource}
+                        <b style={{ color: log.actorColor || undefined }} className={cn(!log.actorColor && 'text-slate-700')}>{log.actorName || log.actorUsername}</b> · {when(log.at)} · {RESOURCES[log.resource] || log.resource}
                       </span>
                     </span>
                     {log.changes.length > 0 && <ChevronDown className={cn('mt-1 h-4 w-4 shrink-0 text-slate-400 transition', expanded && 'rotate-180')} />}

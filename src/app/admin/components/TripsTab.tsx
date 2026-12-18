@@ -15,6 +15,7 @@ import { formatThaiDate } from '@/lib/dateFormat';
 import { parseCalendarDay } from '@/lib/tripCalendar';
 import type { Trip, Van } from './types';
 import { getTripTheme } from '@/lib/tripThemes';
+import { effectiveTripCost, flashSaleActive } from '@/lib/paymentRules';
 import { money, thaiDate, today } from './accounting/shared';
 
 interface Props {
@@ -811,6 +812,10 @@ export default function TripsTab({ trips, vans, onCreate, onUpdate, onUpdateVan,
             }));
             const vacant = total - occupied;
             const pct = total > 0 ? Math.round((occupied / total) * 100) : 0;
+            const isFlashSale = flashSaleActive(trip);
+            const displayCost = effectiveTripCost(trip);
+            const flashSalePrice = Number(trip.flashSalePrice);
+            const hasFlashSalePrice = Number.isFinite(flashSalePrice) && flashSalePrice > 0 && flashSalePrice < Number(trip.cost);
 
             return (
               <Card key={trip.id} className={cn("min-w-0 border-slate-200 shadow-sm transition hover:shadow-md group overflow-hidden flex flex-col border-l-4", theme.borderLeft, theme.cardHover)}>
@@ -834,7 +839,15 @@ export default function TripsTab({ trips, vans, onCreate, onUpdate, onUpdateVan,
                         </div>
                       </div>
                       <div className="text-right shrink-0">
-                        <div className={cn("text-lg font-black tracking-tight", theme.priceColor)}>฿{trip.cost.toLocaleString()}</div>
+                        {hasFlashSalePrice ? (
+                          <>
+                            {isFlashSale && <div className="text-[10px] font-black text-red-600">Flash Sale</div>}
+                            <div className={cn("text-lg font-black tracking-tight", isFlashSale ? 'text-red-600' : theme.priceColor)}>฿{displayCost.toLocaleString()}</div>
+                            <div className={cn("text-[10px] font-semibold line-through", isFlashSale ? 'text-slate-400' : 'text-red-600')}>{isFlashSale ? `฿${trip.cost.toLocaleString()}` : `Flash Sale ฿${flashSalePrice.toLocaleString()}`}</div>
+                          </>
+                        ) : (
+                          <div className={cn("text-lg font-black tracking-tight", theme.priceColor)}>฿{trip.cost.toLocaleString()}</div>
+                        )}
                         <div className="text-[10px] text-slate-400 font-semibold">
                           {(trip.tripPeriod || '').includes('||') 
                             ? (trip.tripPeriod || '').split('||')[0] 

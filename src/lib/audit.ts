@@ -5,6 +5,7 @@ export type AuditChange = { field: string; before: unknown; after: unknown };
 export type AuditLog = {
   id: string; at: number;
   actorId: string; actorName: string; actorUsername: string;
+  actorColor?: string | null;
   action: 'create' | 'update' | 'delete' | 'other';
   resource: string; resourceId: string; summary: string;
   changes: AuditChange[];

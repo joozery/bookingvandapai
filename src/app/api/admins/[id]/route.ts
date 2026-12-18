@@ -7,7 +7,7 @@ import { applyPermissionChange, SENSITIVE_PERMISSIONS } from '@/lib/permissions'
 
 export const dynamic = 'force-dynamic';
 type Params = { params: Promise<{ id: string }> };
-const fields = 'id, username, name, avatar_url, permissions, isBlocked, createdAt';
+const fields = 'id, username, name, avatar_url, color, permissions, isBlocked, createdAt';
 
 function protectedTarget(target: { username: string; permissions?: string[] }, actorIsMain: boolean) {
   if (actorIsMain) return null;
@@ -21,7 +21,7 @@ export async function PUT(request: Request, { params }: Params) {
   if (admin instanceof Response) return admin;
   try {
     const { id } = await params;
-    const body = await request.json() as { name?: string; permissions?: string[]; isBlocked?: boolean; avatar_url?: string | null; password?: string };
+    const body = await request.json() as { name?: string; permissions?: string[]; isBlocked?: boolean; avatar_url?: string | null; color?: string; password?: string };
     const existingResult = await dataStore.from('admins').select(fields).eq('id', id).maybeSingle();
     if (existingResult.error) throw existingResult.error;
     const target = existingResult.data as { id: string; username: string; name: string; permissions?: string[]; isBlocked?: boolean; avatar_url?: string | null } | null;
@@ -37,6 +37,7 @@ export async function PUT(request: Request, { params }: Params) {
     if (body.permissions !== undefined) updates.permissions = applyPermissionChange(body.permissions, target.permissions || [], admin.isMain);
     if (body.isBlocked !== undefined) updates.isBlocked = !!body.isBlocked;
     if (body.avatar_url !== undefined) updates.avatar_url = body.avatar_url;
+    if (body.color !== undefined && /^#[0-9a-f]{6}$/i.test(body.color)) updates.color = body.color;
     if (body.password) updates.password = await bcrypt.hash(String(body.password), 10);
     if (!Object.keys(updates).length) return NextResponse.json({ success: false, error: 'ไม่มีข้อมูลที่แก้ไข' }, { status: 400 });
     const updatedResult = await dataStore.from('admins').update(updates).eq('id', id).select(fields).single();

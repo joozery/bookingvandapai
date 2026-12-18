@@ -12,7 +12,7 @@ export async function GET() {
   try {
     const { data: admins, error } = await dataStore
       .from('admins')
-      .select('id, username, name, avatar_url, permissions, isBlocked, createdAt')
+      .select('id, username, name, avatar_url, color, permissions, isBlocked, createdAt')
       .order('createdAt', { ascending: false });
 
     if (error) {
@@ -33,7 +33,7 @@ export async function POST(request: Request) {
   if (admin instanceof Response) return admin;
   try {
     const body = await request.json();
-    const { username, password, name, permissions, avatar_url } = body;
+    const { username, password, name, permissions, avatar_url, color } = body;
 
     if (!username || !password || !name) {
       return NextResponse.json({ success: false, error: 'กรุณากรอกข้อมูลให้ครบถ้วน' }, { status: 400 });
@@ -50,9 +50,10 @@ export async function POST(request: Request) {
         // Only the main admin may grant payment, accounting, QR or staff access.
         permissions: applyPermissionChange(permissions, [], admin.isMain),
         isBlocked: false,
-        avatar_url: avatar_url || null
+        avatar_url: avatar_url || null,
+        color: typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color) ? color : '#7c3aed'
       }])
-      .select('id, username, name, avatar_url, permissions, isBlocked, createdAt')
+      .select('id, username, name, avatar_url, color, permissions, isBlocked, createdAt')
       .single();
 
     if (error) throw error;
